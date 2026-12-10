@@ -44,6 +44,7 @@ import com.straylabs.hound.util.TransferHistory
 import com.straylabs.hound.util.TransferType
 import com.straylabs.hound.util.TransferStatus
 import com.straylabs.hound.ui.theme.*
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +82,42 @@ fun ClientScreen(
     var authPassword by remember { mutableStateOf(savedCredentials?.second ?: "") }
     var authPasswordVisible by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
+    var showPhotos by remember { mutableStateOf(false) }
+    var timelinePhotos by remember { mutableStateOf<List<FileItem>>(emptyList()) }
+    var timelineLoading by remember { mutableStateOf(false) }
+    var timelineError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(showPhotos, connectedUrl, savedCredentials, files) {
+        if (!showPhotos) return@LaunchedEffect
+        val url = connectedUrl ?: return@LaunchedEffect
+        timelineLoading = true
+        timelineError = null
+        timelinePhotos = emptyList()
+        try {
+            val pending = java.util.ArrayDeque<String>()
+            val visited = mutableSetOf<String>()
+            val found = mutableListOf<FileItem>()
+            pending.add("")
+            while (pending.isNotEmpty()) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val path = pending.removeFirst()
+                if (!visited.add(path)) continue
+                val entries = httpClient.listFiles(url, path).getOrThrow()
+                for (entry in entries) {
+                    if (entry.isDirectory) {
+                        if (entry.path !in visited) pending.add(entry.path)
+                    } else if (isImageFile(entry.name)) found.add(entry)
+                }
+            }
+            timelinePhotos = found.distinctBy { it.path }.sortedByDescending { it.modified }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            timelineError = e.message ?: "Could not load photos"
+        } finally {
+            timelineLoading = false
+        }
+    }
 
     LaunchedEffect(savedCredentials) {
         httpClient.credentials = savedCredentials
@@ -288,7 +325,7 @@ fun ClientScreen(
 
     previewItem?.let { item ->
         val url = connectedUrl ?: return@let
-        val imageItems = files.filter { isImageFile(it.name) }
+        val imageItems = if (showPhotos) timelinePhotos else files.filter { !it.isDirectory && isImageFile(it.name) }
         MediaPreview(
             item = item,
             baseUrl = url,
@@ -546,13 +583,21 @@ fun ClientScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "REMOTE FILES",
+                        text = if (showPhotos) "PHOTO TIMELINE" else "REMOTE FILES",
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 1.2.sp,
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (connectedUrl != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = showPhotos, onClick = { showPhotos = true }, label = { Text("Photos") })
+                    FilterChip(selected = !showPhotos, onClick = { showPhotos = false }, label = { Text("Files") })
                 }
             }
 
@@ -633,6 +678,14 @@ fun ClientScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                                 style = MaterialTheme.typography.bodySmall
                             )
+                        }
+                    }
+
+                    showPhotos -> {
+                        when {
+                            timelineLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            timelineError != null -> Text(timelineError ?: "", modifier = Modifier.align(Alignment.Center))
+                            else -> PhotoTimeline(timelinePhotos, connectedUrl.orEmpty(), httpClient.credentials) { previewItem = it }
                         }
                     }
 
