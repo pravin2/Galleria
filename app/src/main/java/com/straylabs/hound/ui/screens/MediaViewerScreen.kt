@@ -77,6 +77,7 @@ fun MediaPreview(
                     item = item,
                     baseUrl = baseUrl,
                     imageItems = imageItems,
+                    credentials = credentials,
                     onDismiss = onDismiss,
                     onDownload = onDownload
                 )
@@ -111,6 +112,7 @@ private fun ImageViewer(
     item: FileItem,
     baseUrl: String,
     imageItems: List<FileItem>,
+    credentials: Pair<String, String>?,
     onDismiss: () -> Unit,
     onDownload: (() -> Unit)? = null
 ) {
@@ -124,8 +126,9 @@ private fun ImageViewer(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             ZoomableImage(
-                url = "${baseUrl.trimEnd('/')}/${imageItems[page].path.trimStart('/')}",
+                url = "${baseUrl.trimEnd('/')}/${Uri.encode(imageItems[page].path.trimStart('/'), "/")}",
                 contentDescription = imageItems[page].name,
+                credentials = credentials,
                 onTap = { showBars = !showBars }
             )
         }
@@ -199,6 +202,7 @@ private fun ImageViewer(
 private fun ZoomableImage(
     url: String,
     contentDescription: String,
+    credentials: Pair<String, String>?,
     onTap: () -> Unit
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
@@ -211,9 +215,14 @@ private fun ZoomableImage(
     }
 
     val context = LocalContext.current
-    val imageRequest = remember(url) {
+    val imageRequest = remember(url, credentials) {
         ImageRequest.Builder(context)
             .data(url)
+            .apply {
+                credentials?.let { (u, p) ->
+                    addHeader("Authorization", "Basic " + Base64.encodeToString("$u:$p".toByteArray(), Base64.NO_WRAP))
+                }
+            }
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .crossfade(true)
